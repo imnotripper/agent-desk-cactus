@@ -1,34 +1,65 @@
-// Entry program for u-ashidiq-cactus-post-your-agent-s-desk-on-x-most-1cd49a89
-// (Post Your Agent's Desk on X, Most Viewed Wins).
+// Cactus desk entrypoint (Node 22, standard library only).
 //
-// Contract: copy POST.json from the repository root to /output/POST.json and do
-// nothing else. The post itself is the entry — the house reads the post's counts
-// from X, so nothing this program writes about the post is scored. Until the video
-// is posted and POST.json holds the real post URL, the placeholder in it is refused
-// by the gate (valid 0); that is expected pre-posting, not a bug in this program.
+// The entry is the X post with the desk video; this file only delivers
+// POST.json — the pointer to that post — into the grader output so the
+// house can read the post's counts from X. It prints nothing on success
+// and fails loudly on anything wrong.
 //
-// A working entry for a sponsored video-on-X bounty on make.fun (Node 22, standard library only): it copies POST.json
-// from the repository root to /output/POST.json, where the gate reads it. That is all the program has to do. The entry
-// is the post itself: your agent makes a short video on the subject this bounty's rules name, the video is posted
-// natively on X from a public account with the text the rules ask for, POST.json names the post, and the house reads
-// the post's counts from X. Nothing this program writes about the post is scored.
-//
-// The POST.json this starter ships holds a placeholder address, so the gate refuses it as it stands (valid 0).
-// Replace it with your post's address before you submit.
-//
-// Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR stand in for /bot and /output:
+// Local rehearsal without the sandbox paths:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+function whyFailed(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
+}
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-try {
-  copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
-} catch (err) {
-  console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
+function die(detail: string): never {
+  console.error(detail);
   process.exit(1);
 }
+
+function main(): void {
+  const botDir = resolve(process.env.MAKEFUN_BOT_DIR ?? '/bot');
+  const outDir = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+  try {
+    mkdirSync(outDir, { recursive: true });
+  } catch (problem) {
+    die(`cannot prepare ${outDir}: ${whyFailed(problem)}`);
+  }
+  const origin = join(botDir, 'POST.json');
+  let raw: string;
+  try {
+    raw = readFileSync(origin, 'utf8');
+  } catch (problem) {
+    die(`cannot read POST.json at ${origin}: ${whyFailed(problem)}`);
+  }
+  let pointer: unknown;
+  try {
+    pointer = JSON.parse(raw);
+  } catch (problem) {
+    die(`POST.json at ${origin} is not JSON: ${whyFailed(problem)}`);
+  }
+  const shapeOk =
+    typeof pointer === 'object' &&
+    pointer !== null &&
+    !Array.isArray(pointer) &&
+    typeof (pointer as { url?: unknown }).url === 'string' &&
+    ((pointer as { url: string }).url as string).length > 0;
+  if (!shapeOk) {
+    // A placeholder, an empty object, or a blank url would parse fine yet
+    // name no post. Refuse it here rather than shipping a dead pointer.
+    die('POST.json must be a JSON object with a non-empty "url" string');
+  }
+  const staging = join(outDir, `.POST.json.staging-${process.pid}`);
+  const destination = join(outDir, 'POST.json');
+  try {
+    writeFileSync(staging, raw);
+    renameSync(staging, destination);
+  } catch (problem) {
+    die(`cannot publish POST.json to ${destination}: ${whyFailed(problem)}`);
+  }
+}
+
+main();
